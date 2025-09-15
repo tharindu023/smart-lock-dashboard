@@ -8,6 +8,10 @@ const doors = [
   { id: 3, name: "Garage Door" }
 ];
 
+// BLE UUIDs (must match ESP32 code)
+const SERVICE_UUID = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";
+const CHARACTERISTIC_UUID = "6e400002-b5a3-f393-e0a9-e50e24dcca9e";
+
 function App() {
   const [account, setAccount] = useState("");
   const [contract, setContract] = useState(null);
@@ -63,12 +67,12 @@ function App() {
     try {
       const device = await navigator.bluetooth.requestDevice({
         filters: [{ name: "SmartDoor" }],
-        optionalServices: ["battery_service"]
+        optionalServices: [SERVICE_UUID]
       });
 
       const server = await device.gatt.connect();
-      const service = await server.getPrimaryService("battery_service");
-      const characteristic = await service.getCharacteristic("battery_level");
+      const service = await server.getPrimaryService(SERVICE_UUID);
+      const characteristic = await service.getCharacteristic(CHARACTERISTIC_UUID);
 
       setBluetoothDevice(device);
       setBluetoothCharacteristic(characteristic);
@@ -98,7 +102,7 @@ function App() {
     try {
       await contract.methods.toggleDoor(doorId).send({ from: account });
       const updatedStatus = await contract.methods.getStatus(doorId).call();
-      setStatus(prev => ({ ...prev, [doorId]: updatedStatus }));
+      setStatus((prev) => ({ ...prev, [doorId]: updatedStatus }));
 
       // ✅ Send Bluetooth command
       const command = updatedStatus ? "LOCK" : "UNLOCK";
