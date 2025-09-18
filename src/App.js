@@ -20,8 +20,8 @@ function App() {
   const [trustedAccess, setTrustedAccess] = useState({});
   const [trustedUser, setTrustedUser] = useState("");
   const [removeUser, setRemoveUser] = useState("");
-  const [bluetoothDevice, setBluetoothDevice] = useState(null);
   const [bluetoothCharacteristic, setBluetoothCharacteristic] = useState(null);
+  const [commandQueue, setCommandQueue] = useState([]);
 
   useEffect(() => {
     const init = async () => {
@@ -62,7 +62,28 @@ function App() {
     init();
   }, []);
 
-  // ✅ Bluetooth connection
+  // Queue commands for BLE to avoid "GATT operation already in progress"
+  useEffect(() => {
+    if (bluetoothCharacteristic && commandQueue.length > 0) {
+      const sendNext = async () => {
+        const nextCommand = commandQueue[0];
+        try {
+          await bluetoothCharacteristic.writeValue(new TextEncoder().encode(nextCommand));
+          console.log("✅ Sent command:", nextCommand);
+        } catch (err) {
+          console.error("❌ BLE send failed:", err);
+        } finally {
+          setCommandQueue((prev) => prev.slice(1)); // remove first command
+        }
+      };
+      sendNext();
+    }
+  }, [commandQueue, bluetoothCharacteristic]);
+
+  const queueCommand = (command) => {
+    setCommandQueue((prev) => [...prev, command]);
+  };
+
   const connectBluetooth = async () => {
     try {
       const device = await navigator.bluetooth.requestDevice({
@@ -74,8 +95,13 @@ function App() {
       const service = await server.getPrimaryService(SERVICE_UUID);
       const characteristic = await service.getCharacteristic(CHARACTERISTIC_UUID);
 
-      setBluetoothDevice(device);
       setBluetoothCharacteristic(characteristic);
+
+      // Send initial door states
+      doors.forEach((door) => {
+        const command = status[door.id] ? `LOCK${door.id}` : `UNLOCK${door.id}`;
+        queueCommand(command);
+      });
 
       alert("✅ Connected to SmartDoor via Bluetooth");
     } catch (error) {
@@ -83,40 +109,23 @@ function App() {
     }
   };
 
-  // ✅ Send command to Bluetooth
-  const sendBluetoothCommand = async (command) => {
-    if (!bluetoothCharacteristic) {
-      alert("❌ Connect to Bluetooth first!");
-      return;
-    }
-    try {
-      const encoder = new TextEncoder();
-      await bluetoothCharacteristic.writeValue(encoder.encode(command));
-      console.log(`✅ Sent command: ${command}`);
-    } catch (err) {
-      alert("❌ Failed to send command: " + err.message);
-    }
-  };
-
   const toggleDoor = async (doorId) => {
+    if (!contract) return;
     try {
       await contract.methods.toggleDoor(doorId).send({ from: account });
       const updatedStatus = await contract.methods.getStatus(doorId).call();
       setStatus((prev) => ({ ...prev, [doorId]: updatedStatus }));
 
-      // ✅ Send Bluetooth command
-      const command = updatedStatus ? "LOCK" : "UNLOCK";
-      await sendBluetoothCommand(command);
+      // Send command to ESP32
+      const command = updatedStatus ? `LOCK${doorId}` : `UNLOCK${doorId}`;
+      queueCommand(command);
     } catch (err) {
       alert("❌ Transaction failed: " + err.message);
     }
   };
 
   const addTrustedUser = async (doorId) => {
-    if (!trustedUser) {
-      alert("Enter a valid address.");
-      return;
-    }
+    if (!trustedUser) return alert("Enter a valid address.");
     try {
       await contract.methods.addTrustedUser(doorId, trustedUser).send({ from: account });
       alert(`✅ ${trustedUser} now has access to Door ${doorId}`);
@@ -126,10 +135,7 @@ function App() {
   };
 
   const removeTrustedUser = async (doorId) => {
-    if (!removeUser) {
-      alert("Enter an address to remove.");
-      return;
-    }
+    if (!removeUser) return alert("Enter an address to remove.");
     try {
       await contract.methods.removeTrustedUser(doorId, removeUser).send({ from: account });
       alert(`✅ Removed access for ${removeUser} from Door ${doorId}`);
@@ -143,7 +149,6 @@ function App() {
       <h2>🔐 Universal Key</h2>
       <p><strong>Connected Wallet:</strong> {account}</p>
 
-      {/* ✅ Bluetooth Button */}
       <button
         onClick={connectBluetooth}
         style={{
@@ -157,7 +162,7 @@ function App() {
           cursor: "pointer"
         }}
       >
-        Connect
+        Connect to SmartDoor
       </button>
       <hr />
 
